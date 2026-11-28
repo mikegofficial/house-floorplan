@@ -170,7 +170,7 @@ This keeps numbering intuitive and predictable when discussing a room wall-by-wa
 
 ### Step 5b: Rebuild Windows, Glazing IDs & Solar Shading Geometry (`layers/windows-data.js`)
 
-If any windows, exterior glazed doors, skylights, interior walls, roof overhangs, or tree locations changed on `A2.0`, `A2.1`, `A2.2`, `A2.3`, or `A1.0`, update [`scripts/extract_windows.py`](scripts/extract_windows.py) (`SCHEDULE_META`, `build_openings()`, `build_clip_zones()`, and `build_masses_and_trees()`) and run:
+If any windows, exterior glazed doors, skylights, interior walls, roof overhangs, tree locations, or surrounding context structures changed on `A2.0`, `A2.1`, `A2.2`, `A2.3`, or `A1.0`, update [`scripts/extract_windows.py`](scripts/extract_windows.py) (`SCHEDULE_META`, `build_openings()`, `build_clip_zones()`, `build_masses_and_trees()`, and `build_neighbors()`) and run:
 
 ```bash
 python3 scripts/extract_windows.py \
@@ -181,8 +181,8 @@ python3 scripts/extract_windows.py \
 This verifies that extracted window counts match the `A2.3` Window Schedule (`A`–`V`) and regenerates:
 - All **glazed openings** with deterministic `<ROOM>-<MARK><NUM>` / `<ROOM>-D<DOOR>` IDs (e.g., `DIN-D1`..`DIN-D4`, `LIV-D108`, `PRM-N1`, `B3-T1`), exact sill/head heights, overhang depths, and True-North outward normal vectors (`trueNorthScreenDeg = 10.0°`).
 - **Interior wall clip zones (`clipZones`)** so sunbeams stop cleanly at interior walls.
-- **3D building massing (`masses`) & heritage tree canopies (`trees`)** for outdoor Pool/Courtyard shadows and seasonal Pecan canopy filtering.
-- **Privacy note:** Keep solar position constants rounded to generic integers (`solarLatDeg: 30.0`, `solarLonDeg: -98.0`) with zero GPS decimals, street names, or city labels.
+- **3D building massing (`masses`), surrounding neighborhood context & 5-story west mid-rise (`neighbors`), & heritage tree canopies (`trees`)** for outdoor Pool/Courtyard shadows, low-angle horizon cutoffs, and seasonal Pecan canopy filtering.
+- **Privacy note:** Keep solar position constants rounded to generic integers (`solarLatDeg: 30.0`, `solarLonDeg: -98.0`) and use strictly generic directional labels for `neighbors` (zero GPS decimals, building names, street names, or addresses).
 
 ---
 

@@ -388,6 +388,7 @@
     sunPreset: "equinox",
     sunMinutes: 570,        // 9:30 AM default (vivid morning courtyard sun!)
     sunPlaying: false,
+    sunNeighborShade: true,
     sunTreeShade: true,
     sunExtShadows: true,
     sunShowArc: true,
@@ -475,13 +476,23 @@
       defsHtml += `<clipPath id="${clipId}"><polygon points="${ptStr}" /></clipPath>`;
     });
 
-    // Exterior ground clipPath: outer lot minus two disjoint building footprints (ADU + Main/Garage/Patio/Carport)
+    // Disjoint holes for off-site neighbor footprints (merge the stepped 5F/4F west mid-rise into 1 outer hull)
+    const neighborHoles = [
+      "M 60 -3500 L 2520 -3500 L 2520 -1875 L 60 -1875 Z",
+      ...(ws.neighbors || [])
+        .filter((n) => n.group !== "midrise")
+        .map((n) => "M " + n.poly.map((p) => `${p[0]} ${p[1]}`).join(" L ") + " Z"),
+    ].join(" ");
+
+    // Exterior ground clipPath: outer block minus on-site buildings + off-site neighbor footprints
     const aduHole = "M 171 373 L 503 373 L 503 928 L 414 928 L 414 964 L 171 964 Z";
     const mainUnifiedHole =
       "M 503.5 580 L 737 580 L 737 525 L 1804 525 L 1804 377 L 2164 377 L 2164 558 " +
       "L 2200 558 L 2200 592 L 2257 592 L 2257 1073 L 1965 1073 L 1965 922 L 1614 922 " +
       "L 1614 1074 L 1465 1074 L 1405 1040 L 1377 980 L 1377 922 L 503.5 922 Z";
-    defsHtml += `<clipPath id="clip-exterior-ground" clip-rule="evenodd"><path clip-rule="evenodd" d="M -800 -600 H 3900 V 2400 H -800 Z ${aduHole} ${mainUnifiedHole}" /></clipPath>`;
+    const outerWorld = "M -4200 -4600 H 6200 V 4400 H -4200 Z";
+    defsHtml += `<clipPath id="clip-exterior-ground" clip-rule="evenodd"><path clip-rule="evenodd" d="${outerWorld} ${aduHole} ${mainUnifiedHole} ${neighborHoles}" /></clipPath>`;
+    defsHtml += `<clipPath id="clip-site-ground" clip-rule="evenodd"><path clip-rule="evenodd" d="${outerWorld} ${neighborHoles}" /></clipPath>`;
 
     // Glowing radial gradient for sun orb
     defsHtml += `
@@ -599,7 +610,7 @@
 
     const baseW = SHEET_META[state.sheet].box.w;
     const minW = baseW / 18; // up to ~1800% zoom
-    const maxW = baseW * 3.2;
+    const maxW = baseW * 4.0;
 
     let newW = state.vb.w * factor;
     newW = Math.max(minW, Math.min(maxW, newW));
@@ -1494,10 +1505,26 @@
     if (!sun || sun.altDeg <= 1.2) {
       return { lit: false, reason: "Below horizon (Night / Twilight)" };
     }
+    const obsTanAlt = Math.max(0.02, Math.tan(sun.altRad));
     const tanAlt = Math.max(0.085, Math.tan(sun.altRad));
+    const baseElevFt = typeof op.baseElevFt === "number" ? op.baseElevFt : (op.floor === "second" ? 11.7 : 0.0);
 
-    // 1. Overhead Roof Skylight (B3-T1)
+    // 1. Overhead Roof Skylight (B3-T1) — also check tall off-site neighbors at low sun angles!
     if (op.isSkylight) {
+      if (state.sunNeighborShade && ws && ws.neighbors) {
+        const skyZ = baseElevFt + 9.25;
+        for (const nb of ws.neighbors) {
+          let minT = null;
+          for (let i = 0; i < nb.poly.length; i++) {
+            const a = nb.poly[i], b = nb.poly[(i + 1) % nb.poly.length];
+            const t = raySegmentHit(op.cx, op.cy, sun.towardSunX, sun.towardSunY, a[0], a[1], b[0], b[1]);
+            if (t !== null && (minT === null || t < minT)) minT = t;
+          }
+          if (minT !== null && nb.heightFt - (minT / UNITS_PER_FOOT) * obsTanAlt >= skyZ) {
+            return { lit: false, reason: `Shaded by ${nb.label} (${Math.round(sun.altDeg)}° low sun)` };
+          }
+        }
+      }
       const shiftFt = Math.min(18, 9.0 / tanAlt);
       return {
         lit: true,
@@ -1515,42 +1542,57 @@
       return { lit: false, reason: `Shaded — sun is behind ${op.facingLabel.split(" ")[0]} facade` };
     }
 
-    const baseElevFt = typeof op.baseElevFt === "number" ? op.baseElevFt : (op.floor === "second" ? 11.7 : 0.0);
     let effSillFt = op.sillFt;
     let effHeadFt = op.headFt;
+    let blockingMass = null;
 
-    // 3. Opposing courtyard/wing massing self-shadow check
+    // 3. Opposing on-site courtyard wings + surrounding neighborhood / 5-story mid-rise massing check
     const ox = op.cx + op.nx * 5;
     const oy = op.cy + op.ny * 5;
-    if (ws && ws.masses) {
-      for (const m of ws.masses) {
-        if (pointInPoly(op.cx - op.nx * 5, op.cy - op.ny * 5, m.poly)) continue;
-        let minT = null;
-        for (let i = 0; i < m.poly.length; i++) {
-          const a = m.poly[i];
-          const b = m.poly[(i + 1) % m.poly.length];
-          const t = raySegmentHit(ox, oy, sun.towardSunX, sun.towardSunY, a[0], a[1], b[0], b[1]);
-          if (t !== null && (minT === null || t < minT)) minT = t;
-        }
-        if (minT !== null) {
-          const distFt = minT / UNITS_PER_FOOT;
-          const relWingTop = m.heightFt - baseElevFt;
-          const shadowTopOnWall = relWingTop - distFt * tanAlt;
-          if (shadowTopOnWall > effSillFt) {
-            effSillFt = shadowTopOnWall;
-          }
+    const testVolumes = [
+      ...(ws && ws.masses ? ws.masses.map((m) => ({ ...m, isNeighbor: false })) : []),
+      ...(state.sunNeighborShade && ws && ws.neighbors
+        ? ws.neighbors.map((n) => ({ ...n, isNeighbor: true }))
+        : []),
+    ];
+
+    for (const m of testVolumes) {
+      if (!m.isNeighbor && pointInPoly(op.cx - op.nx * 5, op.cy - op.ny * 5, m.poly)) continue;
+      let minT = null;
+      for (let i = 0; i < m.poly.length; i++) {
+        const a = m.poly[i];
+        const b = m.poly[(i + 1) % m.poly.length];
+        const t = raySegmentHit(ox, oy, sun.towardSunX, sun.towardSunY, a[0], a[1], b[0], b[1]);
+        if (t !== null && (minT === null || t < minT)) minT = t;
+      }
+      if (minT !== null) {
+        const distFt = minT / UNITS_PER_FOOT;
+        const relWingTop = m.heightFt - baseElevFt;
+        const shadowTopOnWall = relWingTop - distFt * obsTanAlt;
+        if (shadowTopOnWall > effSillFt) {
+          effSillFt = shadowTopOnWall;
+          blockingMass = m;
         }
       }
     }
     if (effSillFt >= effHeadFt - 0.1) {
+      if (blockingMass && blockingMass.isNeighbor) {
+        return {
+          lit: false,
+          reason: `Shaded by ${blockingMass.label} (${Math.round(sun.altDeg)}° low sun)`,
+        };
+      }
       return { lit: false, reason: "Shaded by adjacent courtyard building wing" };
     }
 
     // 4. Roof Overhang / Covered Porch vertical cutoff
-    const shadowDropFt = (op.overhangFt * tanAlt) / Math.max(0.08, cosInc);
+    const shadowDropFt = (op.overhangFt * obsTanAlt) / Math.max(0.08, cosInc);
     effHeadFt = Math.min(effHeadFt, op.eaveFt - shadowDropFt);
     if (effHeadFt <= effSillFt + 0.1) {
       const ohDesc = op.overhangFt > 4 ? "covered patio roof" : `${op.overhangFt.toFixed(0)}'-0" roof overhang`;
+      if (blockingMass && blockingMass.isNeighbor && effSillFt > op.sillFt + 0.2) {
+        return { lit: false, reason: `Shaded by ${blockingMass.label} + ${ohDesc}` };
+      }
       return { lit: false, reason: `Shaded by ${ohDesc} (${Math.round(sun.altDeg)}° high sun)` };
     }
 
@@ -1566,7 +1608,7 @@
         if (tProj > 0) {
           const perpSq = vx * vx + vy * vy - tProj * tProj;
           if (perpSq < tr.r * tr.r) {
-            const zAtTree = midWorldZ + (tProj / UNITS_PER_FOOT) * tanAlt;
+            const zAtTree = midWorldZ + (tProj / UNITS_PER_FOOT) * obsTanAlt;
             if (zAtTree >= tr.canopyBaseFt && zAtTree <= tr.heightFt + 2) {
               treeFactor *= sun.treeTransmission;
               filteredBy = tr.label;
@@ -1583,6 +1625,9 @@
     let reason = `Direct Sun · ${dFarFt.toFixed(1)}' floor reach (${Math.round(sun.altDeg)}° alt)`;
     if (op.category === "diffused") {
       reason = `Sunlit Glass Block · Soft diffused glow (${Math.round(sun.altDeg)}° alt)`;
+    }
+    if (blockingMass && blockingMass.isNeighbor && effSillFt > op.sillFt + 0.25) {
+      reason += ` · Lower glass shaded by ${blockingMass.label}`;
     }
     if (filteredBy) {
       reason += ` · Filtered by ${filteredBy}`;
@@ -1662,6 +1707,9 @@
       treeTag.textContent = sun.isLeafySeason ? "(Full Leaf · 64% Shade)" : "(Winter Bare · 24% Shade)";
     }
 
+    const chkNb = document.getElementById("chk-sun-neighbors");
+    if (chkNb) chkNb.checked = state.sunNeighborShade;
+
     document.querySelectorAll("[data-sun-preset]").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.sunPreset === state.sunPreset);
     });
@@ -1676,6 +1724,31 @@
       playSb.textContent = state.sunPlaying ? "❚❚ Pause" : "▶ Play Day";
       playSb.classList.toggle("active", state.sunPlaying);
     }
+  }
+
+  function appendExtrudedVolumeD(m, shift, rayX, rayY) {
+    const dx = shift * rayX;
+    const dy = shift * rayY;
+    const n = m.poly.length;
+    let area2 = 0;
+    for (let i = 0; i < n; i++) {
+      const p = m.poly[i], q = m.poly[(i + 1) % n];
+      area2 += p[0] * q[1] - q[0] * p[1];
+    }
+    const roofPts = area2 >= 0 ? m.poly : [...m.poly].reverse();
+    let d = "M " + roofPts.map((p) => `${(p[0] + dx).toFixed(1)} ${(p[1] + dy).toFixed(1)}`).join(" L ") + " Z ";
+    for (let i = 0; i < n; i++) {
+      const a = m.poly[i];
+      const b = m.poly[(i + 1) % n];
+      const cross = (b[0] - a[0]) * dy - (b[1] - a[1]) * dx;
+      if (Math.abs(cross) < 0.5) continue;
+      if (cross > 0) {
+        d += `M ${a[0]} ${a[1]} L ${b[0]} ${b[1]} L ${(b[0] + dx).toFixed(1)} ${(b[1] + dy).toFixed(1)} L ${(a[0] + dx).toFixed(1)} ${(a[1] + dy).toFixed(1)} Z `;
+      } else {
+        d += `M ${b[0]} ${b[1]} L ${a[0]} ${a[1]} L ${(a[0] + dx).toFixed(1)} ${(a[1] + dy).toFixed(1)} L ${(b[0] + dx).toFixed(1)} ${(b[1] + dy).toFixed(1)} Z `;
+      }
+    }
+    return d;
   }
 
   function renderSunlightAndShadows() {
@@ -1695,43 +1768,30 @@
     const beamHex = sun.altDeg < 16 ? "#f59e0b" : sun.altDeg < 42 ? "#fbbf24" : "#facc15";
     const edgeHex = sun.altDeg < 16 ? "#ea580c" : "#d97706";
 
-    // 1. Exterior 3D Building & Pecan Tree Shadows (on 1st floor, elec1, or site sheet)
+    // 1. Exterior 3D Building, Neighbor/5-Story Mid-Rise & Pecan Tree Shadows (on 1st floor, elec1, or site sheet)
     if (state.sunExtShadows && sun.altDeg > 1.5 && (floor === "first" || state.sheet === "site")) {
       const tanAlt = Math.max(0.14, Math.tan(sun.altRad));
+      const tanAltNeighbor = Math.max(0.035, Math.tan(sun.altRad));
       const shadowRoot = document.createElementNS(SVG_NS, "g");
       if (state.sheet !== "site") {
         shadowRoot.setAttribute("clip-path", "url(#clip-exterior-ground)");
+      } else if (state.sunNeighborShade) {
+        shadowRoot.setAttribute("clip-path", "url(#clip-site-ground)");
       }
       shadowRoot.setAttribute("pointer-events", "none");
 
-      // Extrude building volume shadows as a single seamless positive-winding union path
+      // Extrude on-site + surrounding building shadows as one seamless nonzero union path (zero overlap seams)
       let combinedShadowD = "";
       (ws.masses || []).forEach((m) => {
         const shift = Math.min(620, (m.heightFt / tanAlt) * UNITS_PER_FOOT);
-        const dx = shift * sun.rayX;
-        const dy = shift * sun.rayY;
-        const n = m.poly.length;
-        // Ensure roof polygon has positive winding
-        let area2 = 0;
-        for (let i = 0; i < n; i++) {
-          const p = m.poly[i], q = m.poly[(i + 1) % n];
-          area2 += p[0] * q[1] - q[0] * p[1];
-        }
-        const roofPts = area2 >= 0 ? m.poly : [...m.poly].reverse();
-        combinedShadowD += "M " + roofPts.map((p) => `${(p[0] + dx).toFixed(1)} ${(p[1] + dy).toFixed(1)}`).join(" L ") + " Z ";
-
-        for (let i = 0; i < n; i++) {
-          const a = m.poly[i];
-          const b = m.poly[(i + 1) % n];
-          const cross = (b[0] - a[0]) * dy - (b[1] - a[1]) * dx;
-          if (Math.abs(cross) < 0.5) continue;
-          if (cross > 0) {
-            combinedShadowD += `M ${a[0]} ${a[1]} L ${b[0]} ${b[1]} L ${(b[0] + dx).toFixed(1)} ${(b[1] + dy).toFixed(1)} L ${(a[0] + dx).toFixed(1)} ${(a[1] + dy).toFixed(1)} Z `;
-          } else {
-            combinedShadowD += `M ${b[0]} ${b[1]} L ${a[0]} ${a[1]} L ${(a[0] + dx).toFixed(1)} ${(a[1] + dy).toFixed(1)} L ${(b[0] + dx).toFixed(1)} ${(b[1] + dy).toFixed(1)} Z `;
-          }
-        }
+        combinedShadowD += appendExtrudedVolumeD(m, shift, sun.rayX, sun.rayY);
       });
+      if (state.sunNeighborShade && ws.neighbors) {
+        ws.neighbors.forEach((nb) => {
+          const shift = Math.min(4800, (nb.heightFt / tanAltNeighbor) * UNITS_PER_FOOT);
+          combinedShadowD += appendExtrudedVolumeD(nb, shift, sun.rayX, sun.rayY);
+        });
+      }
       if (combinedShadowD) {
         const path = document.createElementNS(SVG_NS, "path");
         path.setAttribute("d", combinedShadowD);
@@ -1766,6 +1826,43 @@
       }
 
       extShadowsSlot.appendChild(shadowRoot);
+
+      // On Site Plan (A1.0), also render crisp surrounding neighborhood & 5-story mid-rise context footprints!
+      if (state.sheet === "site" && state.sunNeighborShade && ws.neighbors) {
+        const ctxGroup = document.createElementNS(SVG_NS, "g");
+        ctxGroup.setAttribute("pointer-events", "none");
+        ws.neighbors.forEach((nb) => {
+          const polyEl = document.createElementNS(SVG_NS, "polygon");
+          polyEl.setAttribute("points", nb.poly.map((p) => `${p[0]},${p[1]}`).join(" "));
+          polyEl.setAttribute(
+            "class",
+            nb.id === "west-midrise-5f-main"
+              ? "ext-midrise-footprint"
+              : nb.group === "midrise"
+              ? "ext-midrise-stepback"
+              : "ext-neighbor-footprint"
+          );
+          ctxGroup.appendChild(polyEl);
+
+          // Centroid label with story count & calibrated datum height
+          let sx = 0, sy = 0;
+          if (nb.id === "west-midrise-5f-main") {
+            sx = 1290; sy = -3170;
+          } else {
+            nb.poly.forEach((p) => { sx += p[0]; sy += p[1]; });
+            sx /= nb.poly.length;
+            sy /= nb.poly.length;
+          }
+          const lbl = document.createElementNS(SVG_NS, "text");
+          lbl.setAttribute("x", sx.toFixed(1));
+          lbl.setAttribute("y", sy.toFixed(1));
+          lbl.setAttribute("font-size", nb.group === "midrise" ? "64" : "46");
+          lbl.setAttribute("class", nb.group === "midrise" ? "ext-midrise-label" : "ext-neighbor-label");
+          lbl.textContent = nb.shortLabel || nb.label;
+          ctxGroup.appendChild(lbl);
+        });
+        extShadowsSlot.appendChild(ctxGroup);
+      }
     }
 
     // 2. Indoor Clipped Sunbeams, Diffused Glass-Block Glows & Overhead Skylight Patch
@@ -2512,17 +2609,21 @@
     if (room.id === "pool") {
       totalEl.textContent = "Outdoor Courtyard";
       let firstSun = null, lastSun = null, bestMin = 660, bestScore = -1;
-      const main2S = (ws.masses || []).filter((m) => m.id.startsWith("main-2story"));
-      for (let m = dayRef.sunriseMin + 10; m <= dayRef.sunsetMin - 10; m += 10) {
+      const poolBlockers = [
+        ...(ws.masses || []).filter((m) => !pointInPoly(1785, 1085, m.poly)),
+        ...(state.sunNeighborShade ? (ws.neighbors || []) : []),
+      ];
+      for (let m = dayRef.sunriseMin + 5; m <= dayRef.sunsetMin - 5; m += 5) {
         const s = computeSolarPosition(state.sunDate, m);
-        if (s.altDeg <= 3) continue;
-        // Check Pool center (1785, 1085) against the sloped 4:12 2-story volume (modeled as W→E height strips)
+        if (s.altDeg <= 2) continue;
+        // Check Pool center (1785, 1085) against on-site volumes & surrounding neighbor massing
         let blocked = false;
-        for (const mass of main2S) {
+        const tanA = Math.max(0.02, Math.tan(s.altRad));
+        for (const mass of poolBlockers) {
           for (let i = 0; i < mass.poly.length; i++) {
             const a = mass.poly[i], b = mass.poly[(i + 1) % mass.poly.length];
             const t = raySegmentHit(1785, 1085, s.towardSunX, s.towardSunY, a[0], a[1], b[0], b[1]);
-            if (t !== null && (t / UNITS_PER_FOOT) * Math.tan(s.altRad) < mass.heightFt) {
+            if (t !== null && (t / UNITS_PER_FOOT) * tanA < mass.heightFt) {
               blocked = true;
               break;
             }
@@ -2536,7 +2637,7 @@
         }
       }
       sumBox.innerHTML = firstSun !== null
-        ? `<strong>Direct Pool Sun (${state.sunDate}):</strong> ${formatClockTime(firstSun)} – ${formatClockTime(lastSun)} · Shaded in late afternoon by 2-story residence.`
+        ? `<strong>Direct Pool Sun (${state.sunDate}):</strong> ${formatClockTime(firstSun)} – ${formatClockTime(lastSun)} · Shaded in afternoon by 2-story residence.`
         : `<strong>Pool Shade:</strong> Shaded throughout ${state.sunDate}.`;
       chipsEl.innerHTML = "";
       idsBtn.style.display = "none";
@@ -2991,6 +3092,8 @@
   .mode-underlay{opacity:.34}.mode-underlay .f-paper{fill:none}
   .mode-elec-overlay .f-paper,.mode-elec-overlay .f-wall,.mode-elec-overlay .f-shade,.mode-elec-overlay .f-tint{fill:none}.mode-elec-overlay .s-ink,.mode-elec-overlay .s-mid,.mode-elec-overlay .s-dim{stroke:${v("--v-elec")};stroke-opacity:.45}.mode-elec-overlay .f-ink{fill:${v("--v-elec")};fill-opacity:.85}
   .ext-shadow-building{fill:#0f172a;fill-opacity:.14}.ext-shadow-tree{fill:#14532d;fill-opacity:.13}.ext-tree-canopy-outline{fill:#16a34a;fill-opacity:.06;stroke:#15803d;stroke-opacity:.38;stroke-dasharray:5 3}
+  .ext-neighbor-footprint{fill:#64748b;fill-opacity:.09;stroke:#475569;stroke-opacity:.55;stroke-dasharray:5 3}.ext-midrise-footprint{fill:#dc2626;fill-opacity:.11;stroke:#b91c1c;stroke-opacity:.72;stroke-width:1.6}.ext-midrise-stepback{fill:#ea580c;fill-opacity:.09;stroke:#c2410c;stroke-opacity:.65;stroke-dasharray:6 3}
+  .ext-neighbor-label{font-family:monospace;font-weight:700;fill:#475569;text-anchor:middle}.ext-midrise-label{font-family:monospace;font-weight:800;fill:#b91c1c;text-anchor:middle}
   .sun-arc-ring{fill:none;stroke:#64748b;stroke-opacity:.28;stroke-dasharray:3 4}.sun-arc-trajectory{fill:none;stroke:#d97706;stroke-opacity:.72;stroke-width:2.2;stroke-dasharray:6 4}
   .sun-arc-cardinal{font-family:monospace;font-weight:700;fill:#64748b;text-anchor:middle}.sun-arc-time-lbl{font-family:monospace;font-weight:650;fill:#b45309;text-anchor:middle}
   .elec-id-bg{fill:${v("--ui-surface")};stroke-width:1.1;fill-opacity:.94}.elec-id-text{font-family:monospace;font-weight:700;text-anchor:middle;dominant-baseline:central;fill:${v("--ui-text")}}
@@ -3293,6 +3396,37 @@ ${extraWins}
 
     document.getElementById("btn-sun-play").addEventListener("click", () => setSunPlaying(!state.sunPlaying));
     document.getElementById("btn-sun-play-sidebar").addEventListener("click", () => setSunPlaying(!state.sunPlaying));
+
+    const chkNeighbors = document.getElementById("chk-sun-neighbors");
+    if (chkNeighbors) {
+      chkNeighbors.addEventListener("change", (e) => {
+        state.sunNeighborShade = e.target.checked;
+        renderSunlightAndShadows();
+        renderWindowsOverlay();
+        if (state.activeRoomId) {
+          const r = ROOMS.find((x) => x.id === state.activeRoomId);
+          if (r) renderRoomDaylightSummary(r);
+        }
+      });
+    }
+
+    const btnZoomNeighbors = document.getElementById("btn-zoom-neighbors");
+    if (btnZoomNeighbors) {
+      btnZoomNeighbors.addEventListener("click", () => {
+        state.overlays.sun = true;
+        state.sunNeighborShade = true;
+        state.sunExtShadows = true;
+        const chkExt = document.getElementById("chk-sun-ext-shadows");
+        if (chkExt) chkExt.checked = true;
+        // If currently in morning, jump to ~70 min before sunset so 5-story west shadow is visible on-site
+        const daySun = computeSolarPosition(state.sunDate, 720);
+        if (state.sunMinutes < 840) {
+          state.sunMinutes = Math.round((daySun.sunsetMin - 65) / 5) * 5;
+        }
+        setSheet("site", false);
+        fitBox({ x: -2600, y: -3680, w: 7650, h: 6950 }, true);
+      });
+    }
 
     document.getElementById("chk-sun-trees").addEventListener("change", (e) => {
       state.sunTreeShade = e.target.checked;

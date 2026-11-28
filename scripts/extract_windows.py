@@ -405,6 +405,128 @@ def build_masses_and_trees():
     return masses, trees
 
 
+def build_neighbors():
+    """
+    Off-site surrounding neighborhood structures & newly built 5-story west mid-rise
+    in Master A2.0 coordinates (18.0 units = 1'-0"), with heights calibrated relative
+    to Main Residence First Floor 0'-0" datum (including local street/lot grade offsets).
+    Uses generic geometric labels only (strict privacy rule).
+    """
+    return [
+        # Newly built 5-story mixed-use mid-rise two lots west (~120'-210' W of west lot line):
+        # Level 5 steps back on the northeast quadrant, leaving a 4-story east wing (+50.0' rel. datum)
+        # in front of the 5-story main bar, south wing & rooftop solar canopy (+61.5' rel. datum).
+        {
+            "id": "west-midrise-5f-main",
+            "label": "5-Story West Mid-Rise",
+            "shortLabel": "5-STORY WEST MID-RISE (+61.5')",
+            "group": "midrise",
+            "stories": 5,
+            "heightFt": 61.5,
+            "poly": [
+                [60, -3500], [2520, -3500], [2520, -2847],
+                [950, -2847], [950, -1875], [60, -1875],
+            ],
+        },
+        {
+            "id": "west-midrise-4f-stepback",
+            "label": "5-Story West Mid-Rise (4F East Wing)",
+            "shortLabel": "4F STEPBACK WING (+50.0')",
+            "group": "midrise",
+            "stories": 4,
+            "heightFt": 50.0,
+            "poly": [[950, -2847], [2520, -2847], [2520, -1875], [950, -1875]],
+        },
+        # Immediately adjacent west lot (0'-54' W): front & rear 2-story infill homes outside Heritage Pecan 1/2 CRZ
+        {
+            "id": "adj-west-2story-north",
+            "label": "Adjacent West 2-Story Neighbor",
+            "shortLabel": "2F WEST NEIGHBOR (+23.5')",
+            "group": "houses",
+            "stories": 2,
+            "heightFt": 23.5,
+            "poly": [[1820, -490], [2360, -490], [2360, -40], [1820, -40]],
+        },
+        {
+            "id": "adj-west-2story-south",
+            "label": "Adjacent West 2-Story Neighbor",
+            "shortLabel": "2F WEST NEIGHBOR (+23.0')",
+            "group": "houses",
+            "stories": 2,
+            "heightFt": 23.0,
+            "poly": [[240, -430], [780, -430], [780, 30], [240, 30]],
+        },
+        # Second lot west (54'-108' W): 1-story single-family residence
+        {
+            "id": "west2-1story",
+            "label": "West 1-Story Neighbor",
+            "shortLabel": "1F NEIGHBOR (+15.5')",
+            "group": "houses",
+            "stories": 1,
+            "heightFt": 15.5,
+            "poly": [[1480, -1420], [2180, -1420], [2180, -840], [1480, -840]],
+        },
+        # Southwest 3-story mixed-use building south of alley on west arterial
+        {
+            "id": "sw-3story",
+            "label": "Southwest 3-Story Mixed-Use",
+            "shortLabel": "3F SW MIXED-USE (+36.0')",
+            "group": "houses",
+            "stories": 3,
+            "heightFt": 36.0,
+            "poly": [[-2500, -3500], [-420, -3500], [-420, -1875], [-2500, -1875]],
+        },
+        # South alley neighbor (across 20' alley ROW; 2-story residence on ~4.5' lower natural grade)
+        {
+            "id": "south-alley-2story",
+            "label": "South Alley 2-Story Neighbor",
+            "shortLabel": "2F SOUTH NEIGHBOR (+22.5')",
+            "group": "houses",
+            "stories": 2,
+            "heightFt": 22.5,
+            "poly": [[-1320, 410], [-510, 410], [-510, 1140], [-1320, 1140]],
+        },
+        # East street neighbors (across 40' street ROW; 1-story homes on ~1.5' lower grade)
+        {
+            "id": "east-street-1story-north",
+            "label": "East Street 1-Story Neighbor",
+            "shortLabel": "1F EAST NEIGHBOR (+14.0')",
+            "group": "houses",
+            "stories": 1,
+            "heightFt": 14.0,
+            "poly": [[1200, 2300], [2350, 2300], [2350, 3150], [1200, 3150]],
+        },
+        {
+            "id": "east-street-1story-south",
+            "label": "Southeast Street 1-Story Neighbor",
+            "shortLabel": "1F SE NEIGHBOR (+13.0')",
+            "group": "houses",
+            "stories": 1,
+            "heightFt": 13.0,
+            "poly": [[-900, 2300], [500, 2300], [500, 3050], [-900, 3050]],
+        },
+        # North & Northwest street neighbors (across 60' street ROW)
+        {
+            "id": "north-street-2story",
+            "label": "North Street 2-Story Neighbor",
+            "shortLabel": "2F NORTH NEIGHBOR (+24.0')",
+            "group": "houses",
+            "stories": 2,
+            "heightFt": 24.0,
+            "poly": [[4075, 340], [4950, 340], [4950, 1160], [4075, 1160]],
+        },
+        {
+            "id": "nw-street-2story",
+            "label": "Northwest Street Neighbor",
+            "shortLabel": "NW NEIGHBOR (+20.0')",
+            "group": "houses",
+            "stories": 2,
+            "heightFt": 20.0,
+            "poly": [[4050, -1800], [4850, -1800], [4850, 180], [4050, 180]],
+        },
+    ]
+
+
 def verify_tag_counts(layers_dir, openings):
     """Sanity-check extracted opening counts against Sheet A2.3 Window Schedule."""
     win_counts = defaultdict(int)
@@ -429,6 +551,7 @@ def main():
     verify_tag_counts(args.layers_dir, openings)
     clip_zones = build_clip_zones()
     masses, trees = build_masses_and_trees()
+    neighbors = build_neighbors()
 
     payload = {
         "orientation": {
@@ -440,6 +563,7 @@ def main():
         "openings": openings,
         "clipZones": clip_zones,
         "masses": masses,
+        "neighbors": neighbors,
         "trees": trees,
     }
 
@@ -451,7 +575,10 @@ def main():
 
     f1_cnt = sum(1 for o in openings if o["floor"] == "first")
     f2_cnt = sum(1 for o in openings if o["floor"] == "second")
-    print(f"Wrote {args.out}: {len(openings)} glazed openings ({f1_cnt} 1st Fl, {f2_cnt} 2nd Fl) — 100% matched to A2.3 Schedule.")
+    print(
+        f"Wrote {args.out}: {len(openings)} glazed openings ({f1_cnt} 1st Fl, {f2_cnt} 2nd Fl) "
+        f"+ {len(neighbors)} surrounding context volumes — 100% matched to A2.3 Schedule."
+    )
 
 
 if __name__ == "__main__":
