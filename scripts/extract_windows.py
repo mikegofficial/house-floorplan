@@ -61,8 +61,8 @@ SCHEDULE_META = {
     "L":   {"wFt": 10.0,  "hFt": 3.0,   "sillFt": 6.0, "headFt": 9.0,  "family": "FG",           "category": "fixed",       "label": "Wide Panoramic Clerestory"},
     "M":   {"wFt": 3.0,   "hFt": 9.0,   "sillFt": 3.0, "headFt": 12.0, "family": "CSMT",         "category": "operable",    "label": "Tall Vaulted Casement Window"},
     "N":   {"wFt": 9.0,   "hFt": 6.0,   "sillFt": 3.0, "headFt": 9.0,  "family": "3-PNL SLIDER", "category": "operable",    "label": "3-Panel Horizontal Slider"},
-    # O: A2.3 schedule family = FG (A3.1-4 draws an awning swing mark — confirm with architect); A3.1-4 head 8'-0"
-    "O":   {"wFt": 9.0,   "hFt": 2.0,   "sillFt": 6.0, "headFt": 8.0,  "family": "FG",           "category": "fixed",       "label": "Clerestory Fixed Window"},
+    # O: A2.3 schedule family updated to AWN in 10.06.26 CD set; A3.1-4 head 8'-0"
+    "O":   {"wFt": 9.0,   "hFt": 2.0,   "sillFt": 6.0, "headFt": 8.0,  "family": "AWN",          "category": "operable",    "label": "Clerestory Awning Window"},
     "P":   {"wFt": 7.17,  "hFt": 3.0,   "sillFt": 5.0, "headFt": 8.0,  "family": "FG",           "category": "fixed",       "label": "Primary Bath Picture Window"},
     "Q":   {"wFt": 3.0,   "hFt": 3.0,   "sillFt": 5.0, "headFt": 8.0,  "family": "CSMT",         "category": "operable",    "label": "Operable Casement Window"},
     "R":   {"wFt": 5.0,   "hFt": 3.0,   "sillFt": 5.0, "headFt": 8.0,  "family": "FG",           "category": "fixed",       "label": "Vanity Clerestory Fixed Window"},

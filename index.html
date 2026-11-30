@@ -6,7 +6,7 @@
   <title>Interactive Vector Floorplan</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%231d4e89'/%3E%3Cpath d='M7 22V12l9-5 9 5v10H7zm4-3h10v-5.5L16 10.6 11 13.5V19z' fill='%23fff'/%3E%3C/svg%3E" />
   <meta name="description" content="Interactive pure-vector architectural floorplan viewer with First Floor, Second Floor, ADU, Site Plan, Roof Plan, Electrical Overlays, calibrated real-world measurement tools, and door/window schedules." />
-  <link rel="stylesheet" href="styles.css?v=7" />
+  <link rel="stylesheet" href="styles.css?v=8" />
 </head>
 <body>
   <div class="app-shell">
@@ -55,6 +55,12 @@
           <button class="theme-swatch swatch-blueprint" data-theme="blueprint" title="Architectural Blueprint Theme" aria-label="Blueprint Theme"></button>
           <button class="theme-swatch swatch-dark" data-theme="dark" title="Dark CAD Studio Theme" aria-label="Dark Studio Theme"></button>
         </div>
+        <a href="https://mikegofficial.github.io/house-exterior/" class="icon-btn" title="Open 2D Exterior Elevations &amp; Photorealistic Renders">
+          <span>2D Exterior</span>
+        </a>
+        <a href="https://mikegofficial.github.io/3d-render/" class="icon-btn" title="Open Interactive 3D Walkthrough &amp; 2D Render Gallery">
+          <span>3D &amp; Gallery</span>
+        </a>
         <button id="btn-export-svg" class="icon-btn" title="Export Current View as Standalone Vector SVG">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
@@ -669,9 +675,9 @@
   </div>
 
   <!-- Pure Vector Layer Data Bundle (works over file:// and http:// with zero CORS issues) -->
-  <script src="layers/plan-data.js?v=7"></script>
-  <script src="layers/elec-inventory.js?v=7"></script>
-  <script src="layers/windows-data.js?v=7"></script>
-  <script src="app.js?v=7"></script>
+  <script src="layers/plan-data.js?v=8"></script>
+  <script src="layers/elec-inventory.js?v=8"></script>
+  <script src="layers/windows-data.js?v=8"></script>
+  <script src="app.js?v=8"></script>
 </body>
 </html>
