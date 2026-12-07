@@ -6,6 +6,6 @@
  */
 window.HOUSE_COMMENTS_CONFIG = {
   site: "floorplan",
-  endpoint: "https://script.google.com/macros/s/AKfycbw7GR6zUSxnQxPnuYrieinQMtxHhwmXSqO8BfIsHvEo06pGbQHK0jN_bOKxUFZECSy_/exec",
+  endpoint: "https://script.google.com/macros/s/AKfycbw33y_FXS9ozloUiLsMm1GQ1QAVpxZd9r9wLsszVfM-iWWipwiTx1VLp92euTC6udNT/exec",
   requirePasscode: true,
 };
