@@ -6,7 +6,7 @@
   <title>Interactive Vector Floorplan</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%231d4e89'/%3E%3Cpath d='M7 22V12l9-5 9 5v10H7zm4-3h10v-5.5L16 10.6 11 13.5V19z' fill='%23fff'/%3E%3C/svg%3E" />
   <meta name="description" content="Interactive pure-vector architectural floorplan viewer with First Floor, Second Floor, ADU, Site Plan, Roof Plan, Electrical Overlays, calibrated real-world measurement tools, and door/window schedules." />
-  <link rel="stylesheet" href="styles.css?v=8" />
+  <link rel="stylesheet" href="styles.css?v=9" />
 </head>
 <body>
   <div class="app-shell">
@@ -87,6 +87,7 @@
           <button class="sidebar-nav-btn active" data-panel="layers">Layers</button>
           <button class="sidebar-nav-btn" data-panel="rooms">Rooms</button>
           <button class="sidebar-nav-btn" data-panel="schedules">Schedules</button>
+          <button class="sidebar-nav-btn" data-panel="comments" id="tab-comments-btn">Notes <span id="sidebar-comments-badge" class="nav-count-badge" style="display:none;">0</span></button>
           <button class="sidebar-nav-btn" data-panel="project">Project</button>
         </div>
 
@@ -444,6 +445,46 @@
               <li>Timer exhaust fans in all baths</li>
             </ol>
           </section>
+
+          <!-- Panel 5: Pinned Plan Comments & Notes -->
+          <section id="panel-comments" class="sidebar-panel">
+            <div class="fp-comments-header">
+              <div>
+                <div class="section-label" style="margin:0;">Floorplan Notes</div>
+                <span id="fp-sync-badge" class="fp-sync-badge">Local Preview</span>
+              </div>
+              <button type="button" id="btn-sidebar-drop-pin" class="fp-drop-btn">📍 Drop Pin</button>
+            </div>
+
+            <div class="fp-author-row">
+              <span class="fp-author-lbl">Posting as:</span>
+              <button type="button" class="fp-author-chip" data-fp-author="Kelsey">Kelsey</button>
+              <button type="button" class="fp-author-chip" data-fp-author="Mike">Mike</button>
+              <input type="text" id="fp-author-custom" class="fp-author-input" placeholder="Other..." maxlength="30" aria-label="Custom author name" />
+            </div>
+
+            <div id="fp-passcode-gate" class="fp-passcode-gate" style="display:none;">
+              <p class="fp-gate-copy">Enter the shared passcode to view and add floorplan notes.</p>
+              <div class="fp-gate-row">
+                <input type="password" id="fp-passcode-input" class="fp-gate-input" placeholder="Passcode..." />
+                <button type="button" id="fp-passcode-submit" class="fp-drop-btn">Unlock</button>
+              </div>
+              <div id="fp-passcode-error" class="fp-gate-error"></div>
+            </div>
+
+            <div class="fp-filter-bar" role="tablist">
+              <button type="button" class="fp-filter-btn active" data-fp-filter="sheet">This Sheet</button>
+              <button type="button" class="fp-filter-btn" data-fp-filter="all">All Sheets</button>
+              <button type="button" class="fp-filter-btn" data-fp-filter="resolved">Resolved</button>
+            </div>
+
+            <label class="fp-toggle-pins-row">
+              <input type="checkbox" id="chk-show-pins" checked />
+              <span>Show comment pins on plan</span>
+            </label>
+
+            <div id="fp-comments-list" class="fp-comments-list"></div>
+          </section>
         </div>
       </aside>
 
@@ -452,7 +493,7 @@
         <svg id="plan-svg" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet">
           <defs id="plan-defs"></defs>
           <defs id="solar-defs"></defs>
-          <!-- Layer painting order: Site -> Exterior Shadows -> Floors -> Sunlight -> Roof -> Electrical -> Hotspots -> Windows -> Elec Highlights -> Measurements -->
+          <!-- Layer painting order: Site -> Exterior Shadows -> Floors -> Sunlight -> Roof -> Electrical -> Hotspots -> Windows -> Elec Highlights -> Measurements -> Comments -->
           <g id="world-root">
             <g id="slot-site" class="plan-layer"></g>
             <g id="slot-ext-shadows"></g>
@@ -466,6 +507,7 @@
             <g id="slot-windows"></g>
             <g id="slot-elec-highlights"></g>
             <g id="slot-measurements"></g>
+            <g id="slot-comments"></g>
           </g>
         </svg>
 
@@ -569,6 +611,22 @@
           <button id="btn-exit-measure" class="mini-btn">Done</button>
         </div>
 
+        <!-- Comment Pin Mode Banner -->
+        <div id="comment-banner" class="measure-banner comment-banner" role="status">
+          <strong>📍 Comment Mode</strong>
+          <span style="color:var(--ui-text-secondary);">Click anywhere on the plan to drop a pin · Click any pin to read or reply</span>
+          <button id="btn-exit-comment" class="mini-btn">Done</button>
+        </div>
+
+        <!-- Floating Floorplan Comment Composer / Thread Popover -->
+        <div id="comment-popover" class="fp-popover" role="dialog" aria-label="Floorplan Comment" style="display:none;">
+          <div class="fp-popover-head">
+            <strong id="fp-popover-title">New Comment Pin</strong>
+            <button type="button" id="fp-popover-close" class="fp-popover-x" aria-label="Close">✕</button>
+          </div>
+          <div id="fp-popover-body"></div>
+        </div>
+
         <!-- Top-Right Sheet & True North Arrow Badge (True North = +10° clockwise from +X right) -->
         <div class="compass-badge" title="True North points right (+10° clockwise): Courtyard = East, Entry = North, ADU = South, Pecan Trees = West">
           <svg width="28" height="28" viewBox="0 0 36 36" aria-hidden="true">
@@ -637,6 +695,13 @@
             </svg>
             <span>Measure</span>
           </button>
+          <button id="btn-comments" class="icon-btn" title="Drop Comment Pins on Floorplan (C)">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+            </svg>
+            <span>Comment</span>
+            <span id="dock-comments-badge" class="dock-count-badge" style="display:none;">0</span>
+          </button>
           <button id="btn-quick-sun" class="icon-btn" title="Toggle Sunlight &amp; Shadows Simulation (S)">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <circle cx="12" cy="12" r="4" />
@@ -678,6 +743,8 @@
   <script src="layers/plan-data.js?v=8"></script>
   <script src="layers/elec-inventory.js?v=8"></script>
   <script src="layers/windows-data.js?v=8"></script>
-  <script src="app.js?v=8"></script>
+  <script src="comments-config.js?v=1"></script>
+  <script src="comments-client.js?v=1"></script>
+  <script src="app.js?v=9"></script>
 </body>
 </html>

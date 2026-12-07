@@ -421,6 +421,12 @@
     mouseWorld: null,
     shiftDown: false,
     measurements: [],    // [{ type:'dist'|'area', pts:[{x,y},...] }]
+    // Pinned Comments state
+    commentMode: false,
+    showComments: true,
+    activeCommentId: null,
+    draftCommentPt: null, // { x, y } in SVG world coords
+    commentFilter: "sheet", // 'sheet' | 'all' | 'resolved'
   };
 
   // DOM References
@@ -441,6 +447,7 @@
   const hotspotsSlot = document.getElementById("slot-hotspots");
   const windowsSlot = document.getElementById("slot-windows");
   const elecHighlightsSlot = document.getElementById("slot-elec-highlights");
+  const commentsSlot = document.getElementById("slot-comments");
   const elecTooltipEl = document.getElementById("elec-tooltip");
   const winTooltipEl = document.getElementById("win-tooltip");
   const sunScrubberBar = document.getElementById("sun-scrubber-bar");
@@ -542,6 +549,7 @@
     renderMeasurements(); // keep measurement label scale crisp at every zoom
     renderElecHighlights();
     renderWindowsOverlay();
+    renderCommentsOverlay();
   }
 
   function fitBox(targetBox, animate = true) {
@@ -735,6 +743,8 @@
     buildWinLegend();
     renderSunlightAndShadows();
     renderWindowsOverlay();
+    renderCommentsOverlay();
+    renderCommentsSidebar();
   }
 
   function setSheet(sheetKey, shouldFit = true) {
@@ -3134,6 +3144,12 @@ ${extraWins}
   viewport.addEventListener("pointerdown", (e) => {
     if (!svg.contains(e.target)) return;
     if (e.button !== 0 && e.button !== 1) return;
+    if (e.target.closest && e.target.closest(".fp-pin-svg")) return;
+    if (state.commentMode && e.button === 0) {
+      const pt = screenToWorld(e.clientX, e.clientY);
+      openNewCommentPopover(pt, e.clientX, e.clientY);
+      return;
+    }
     if (state.measuring && e.button === 0) {
       const raw = screenToWorld(e.clientX, e.clientY);
       const prev = state.measureDraft[state.measureDraft.length - 1];
@@ -3247,6 +3263,7 @@ ${extraWins}
     if (e.key === "-" || e.key === "_") { zoomAt(1.25); return; }
     if (e.key === "0") { fitBox(SHEET_META[state.sheet].box, true); return; }
     if (e.key.toLowerCase() === "m") { setMeasuring(!state.measuring); return; }
+    if (e.key.toLowerCase() === "c") { setCommentMode(!state.commentMode); return; }
     if (e.key.toLowerCase() === "s") {
       state.overlays.sun = !state.overlays.sun;
       if (!state.overlays.sun && state.sunPlaying) setSunPlaying(false);
@@ -3271,7 +3288,12 @@ ${extraWins}
     if (e.key.toLowerCase() === "b") { document.getElementById("sidebar").classList.toggle("collapsed"); return; }
     if (e.key === "Enter" && state.measuring && state.measureMode === "area") { finishAreaDraft(); return; }
     if (e.key === "Escape") {
-      if (state.measureDraft.length > 0) {
+      const pop = document.getElementById("comment-popover");
+      if (pop && pop.style.display !== "none") {
+        closeCommentPopover();
+      } else if (state.commentMode) {
+        setCommentMode(false);
+      } else if (state.measureDraft.length > 0) {
         state.measureDraft = [];
         renderMeasurements();
       } else if (state.measuring) {
@@ -3666,6 +3688,439 @@ ${extraWins}
     // Export SVG & Print
     document.getElementById("btn-export-svg").addEventListener("click", exportCurrentSVG);
     document.getElementById("btn-print").addEventListener("click", () => window.print());
+
+    // Comment Controls
+    bindCommentsUI();
+  }
+
+  // ========================================================================
+  // 10. Floorplan Pinned Comments & Notes (SVG Pins + Sidebar + Popover)
+  // ========================================================================
+  function worldToViewportPx(wx, wy) {
+    const rect = viewport.getBoundingClientRect();
+    return {
+      left: ((wx - state.vb.x) / state.vb.w) * rect.width,
+      top: ((wy - state.vb.y) / state.vb.h) * rect.height,
+      width: rect.width,
+      height: rect.height,
+    };
+  }
+
+  function setCommentMode(on) {
+    state.commentMode = Boolean(on);
+    if (state.commentMode && state.measuring) setMeasuring(false);
+    viewport.classList.toggle("comment-mode", state.commentMode);
+    document.getElementById("btn-comments")?.classList.toggle("active", state.commentMode);
+    document.getElementById("comment-banner")?.classList.toggle("visible", state.commentMode);
+    if (!state.commentMode) {
+      state.draftCommentPt = null;
+      renderCommentsOverlay();
+    } else if (window.HouseComments && window.HouseComments.isConfigured() && !window.HouseComments.store.unlocked) {
+      // Open Notes tab so user can enter passcode
+      openSidebarPanel("comments");
+    }
+  }
+
+  function openSidebarPanel(panelName) {
+    document.getElementById("sidebar")?.classList.remove("collapsed");
+    document.querySelectorAll(".sidebar-nav-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.panel === panelName);
+    });
+    document.querySelectorAll(".sidebar-panel").forEach((p) => {
+      p.classList.toggle("active", p.id === `panel-${panelName}`);
+    });
+  }
+
+  function closeCommentPopover() {
+    const pop = document.getElementById("comment-popover");
+    if (pop) pop.style.display = "none";
+    state.draftCommentPt = null;
+    state.activeCommentId = null;
+    renderCommentsOverlay();
+    renderCommentsSidebar();
+  }
+
+  function positionPopoverNearPx(left, top) {
+    const pop = document.getElementById("comment-popover");
+    if (!pop) return;
+    const rect = viewport.getBoundingClientRect();
+    const pw = 300;
+    const ph = 240;
+    let x = left + 18;
+    let y = top - 24;
+    if (x + pw > rect.width - 12) x = Math.max(12, left - pw - 18);
+    if (y + ph > rect.height - 64) y = Math.max(12, rect.height - ph - 64);
+    if (y < 12) y = 12;
+    pop.style.left = `${x}px`;
+    pop.style.top = `${y}px`;
+    pop.style.display = "block";
+  }
+
+  function openNewCommentPopover(pt, clientX, clientY) {
+    const HC = window.HouseComments;
+    if (!HC) return;
+    if (HC.isConfigured() && !HC.store.unlocked) {
+      openSidebarPanel("comments");
+      return;
+    }
+    state.draftCommentPt = pt;
+    state.activeCommentId = null;
+    renderCommentsOverlay();
+
+    const meta = SHEET_META[state.sheet];
+    const titleEl = document.getElementById("fp-popover-title");
+    const bodyEl = document.getElementById("fp-popover-body");
+    if (titleEl) titleEl.textContent = `New Pin · ${meta ? meta.code : state.sheet}`;
+    if (bodyEl) {
+      bodyEl.innerHTML = `
+        <textarea id="fp-new-pin-text" rows="3" placeholder="Add a comment or question about this spot..."></textarea>
+        <div class="fp-popover-actions">
+          <span style="font-size:11px;color:var(--ui-text-secondary);">as <strong>${HC.escapeHtml(HC.getAuthor())}</strong></span>
+          <button type="button" id="fp-new-pin-submit" class="fp-drop-btn">Post Pin</button>
+        </div>
+      `;
+    }
+
+    const rect = viewport.getBoundingClientRect();
+    positionPopoverNearPx(clientX - rect.left, clientY - rect.top);
+
+    const txt = document.getElementById("fp-new-pin-text");
+    const submit = async () => {
+      const val = txt ? txt.value.trim() : "";
+      if (!val || !state.draftCommentPt) return;
+      const res = await HC.create({
+        target: state.sheet,
+        targetLabel: meta ? `${meta.code} · ${meta.name}` : state.sheet,
+        x: state.draftCommentPt.x,
+        y: state.draftCommentPt.y,
+        body: val,
+      });
+      if (res.ok) {
+        state.draftCommentPt = null;
+        state.activeCommentId = res.comment?.id || null;
+        setCommentMode(false);
+        if (state.activeCommentId) openThreadPopover(state.activeCommentId);
+      }
+    };
+    document.getElementById("fp-new-pin-submit")?.addEventListener("click", submit);
+    txt?.addEventListener("keydown", (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") submit();
+    });
+    txt?.focus();
+  }
+
+  function openThreadPopover(commentId) {
+    const HC = window.HouseComments;
+    if (!HC) return;
+    const threads = HC.getThreads(null);
+    const t = threads.find((x) => x.id === commentId);
+    if (!t) return;
+
+    state.activeCommentId = t.id;
+    state.draftCommentPt = null;
+    renderCommentsOverlay();
+    renderCommentsSidebar();
+
+    const meta = SHEET_META[t.target];
+    const titleEl = document.getElementById("fp-popover-title");
+    const bodyEl = document.getElementById("fp-popover-body");
+    if (titleEl) titleEl.textContent = `Pin #${t.pinNumber} · ${meta ? meta.code : t.target}`;
+
+    const repliesHtml = t.replies.length
+      ? `<div class="fp-popover-replies">${t.replies
+          .map((r) => `<div class="fp-popover-reply"><strong>${HC.escapeHtml(r.author)}</strong>${HC.escapeHtml(r.body)}</div>`)
+          .join("")}</div>`
+      : "";
+
+    if (bodyEl) {
+      bodyEl.innerHTML = `
+        <div class="fp-note-head">
+          <span class="fp-note-author">${HC.escapeHtml(t.author)}</span>
+          <span class="fp-note-time">${HC.escapeHtml(HC.formatTime(t.created_at))}</span>
+        </div>
+        <div class="fp-note-body">${HC.escapeHtml(t.body)}</div>
+        ${repliesHtml}
+        <div class="fp-reply-row">
+          <input type="text" id="fp-pop-reply-input" class="fp-reply-input" placeholder="Reply as ${HC.escapeHtml(HC.getAuthor())}..." />
+          <button type="button" id="fp-pop-reply-send" class="fp-drop-btn">Reply</button>
+        </div>
+        <div class="fp-popover-actions">
+          <button type="button" id="fp-pop-resolve" class="fp-link-btn">${t.resolved ? "Reopen" : "✓ Mark Resolved"}</button>
+          <button type="button" id="fp-pop-delete" class="fp-link-btn">Delete</button>
+        </div>
+      `;
+    }
+
+    const pos = worldToViewportPx(t.x || state.vb.x + state.vb.w / 2, t.y || state.vb.y + state.vb.h / 2);
+    positionPopoverNearPx(pos.left, pos.top);
+
+    const sendReply = async () => {
+      const inp = document.getElementById("fp-pop-reply-input");
+      const val = inp ? inp.value.trim() : "";
+      if (!val) return;
+      const res = await HC.reply({
+        parentId: t.id,
+        target: t.target,
+        targetLabel: meta ? `${meta.code} · ${meta.name}` : t.target,
+        body: val,
+      });
+      if (res.ok) openThreadPopover(t.id);
+    };
+    document.getElementById("fp-pop-reply-send")?.addEventListener("click", sendReply);
+    document.getElementById("fp-pop-reply-input")?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") sendReply();
+    });
+    document.getElementById("fp-pop-resolve")?.addEventListener("click", async () => {
+      await HC.setResolved(t.id, !t.resolved);
+      openThreadPopover(t.id);
+    });
+    document.getElementById("fp-pop-delete")?.addEventListener("click", async () => {
+      await HC.remove(t.id);
+      closeCommentPopover();
+    });
+  }
+
+  function focusCommentPin(comment) {
+    if (!comment) return;
+    if (comment.target && SHEET_META[comment.target] && state.sheet !== comment.target) {
+      setSheet(comment.target, false);
+    }
+    if (comment.x !== null && comment.y !== null && comment.x !== undefined && comment.y !== undefined) {
+      const sheetBox = SHEET_META[state.sheet]?.box || { w: 900, h: 600 };
+      const targetW = Math.min(state.vb.w, sheetBox.w * 0.42);
+      const rect = viewport.getBoundingClientRect();
+      const aspect = Math.max(rect.width, 300) / Math.max(rect.height, 200);
+      const targetH = targetW / aspect;
+      animateToViewBox({
+        x: comment.x - targetW / 2,
+        y: comment.y - targetH / 2,
+        w: targetW,
+        h: targetH,
+      }, 320);
+      setTimeout(() => openThreadPopover(comment.id), 330);
+    } else {
+      openThreadPopover(comment.id);
+    }
+  }
+
+  function renderCommentsOverlay() {
+    if (!commentsSlot) return;
+    commentsSlot.innerHTML = "";
+    const HC = window.HouseComments;
+    if (!HC || !state.showComments || !HC.store.unlocked) return;
+
+    const rect = viewport.getBoundingClientRect();
+    const pxToWorld = state.vb.w / Math.max(rect.width, 300);
+    const r = 13 * pxToWorld;
+    const strokeW = 2.2 * pxToWorld;
+    const fontSize = 11 * pxToWorld;
+    const SVG_NS = "http://www.w3.org/2000/svg";
+
+    const drawPin = (x, y, label, fill, isActive, onClick) => {
+      const g = document.createElementNS(SVG_NS, "g");
+      g.setAttribute("class", "fp-pin-svg");
+      g.setAttribute("transform", `translate(${x.toFixed(2)}, ${y.toFixed(2)})`);
+
+      const scale = isActive ? 1.22 : 1.0;
+      const rr = r * scale;
+
+      // Teardrop / pin pointer circle
+      const pointer = document.createElementNS(SVG_NS, "path");
+      pointer.setAttribute(
+        "d",
+        `M 0 0 L ${(-rr * 0.62).toFixed(2)} ${(-rr * 1.15).toFixed(2)} A ${rr.toFixed(2)} ${rr.toFixed(2)} 0 1 1 ${(rr * 0.62).toFixed(2)} ${(-rr * 1.15).toFixed(2)} Z`
+      );
+      pointer.setAttribute("fill", fill);
+      pointer.setAttribute("stroke", "#ffffff");
+      pointer.setAttribute("stroke-width", strokeW.toFixed(2));
+      g.appendChild(pointer);
+
+      const txt = document.createElementNS(SVG_NS, "text");
+      txt.setAttribute("x", "0");
+      txt.setAttribute("y", (-rr * 1.65).toFixed(2));
+      txt.setAttribute("text-anchor", "middle");
+      txt.setAttribute("dominant-baseline", "central");
+      txt.setAttribute("fill", "#ffffff");
+      txt.setAttribute("font-family", "ui-monospace, SFMono-Regular, Menlo, monospace");
+      txt.setAttribute("font-weight", "700");
+      txt.setAttribute("font-size", (fontSize * scale).toFixed(2));
+      txt.textContent = String(label);
+      g.appendChild(txt);
+
+      if (onClick) {
+        g.addEventListener("pointerdown", (e) => {
+          e.stopPropagation();
+          onClick(e);
+        });
+      }
+      commentsSlot.appendChild(g);
+    };
+
+    const threads = HC.getThreads(state.sheet);
+    for (const t of threads) {
+      if (t.x === null || t.y === null || t.x === undefined || t.y === undefined) continue;
+      const fill = t.resolved ? "#64748b" : (t.id === state.activeCommentId ? "#d97706" : "#e05a3a");
+      drawPin(t.x, t.y, t.pinNumber, fill, t.id === state.activeCommentId, () => {
+        openThreadPopover(t.id);
+      });
+    }
+
+    if (state.draftCommentPt) {
+      drawPin(state.draftCommentPt.x, state.draftCommentPt.y, "+", "#0284c7", true, null);
+    }
+  }
+
+  function syncFloorplanAuthorUI() {
+    const HC = window.HouseComments;
+    if (!HC) return;
+    const cur = HC.getAuthor();
+    document.querySelectorAll("[data-fp-author]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.fpAuthor === cur);
+    });
+  }
+
+  function renderCommentsSidebar() {
+    const HC = window.HouseComments;
+    if (!HC) return;
+    syncFloorplanAuthorUI();
+
+    const openTotal = HC.store.unlocked ? HC.getTotalOpen() : 0;
+    const dockBadge = document.getElementById("dock-comments-badge");
+    const tabBadge = document.getElementById("sidebar-comments-badge");
+    [dockBadge, tabBadge].forEach((b) => {
+      if (!b) return;
+      b.textContent = String(openTotal);
+      b.style.display = openTotal > 0 ? "inline-flex" : "none";
+    });
+
+    const syncBadge = document.getElementById("fp-sync-badge");
+    if (syncBadge) {
+      if (HC.isConfigured()) {
+        syncBadge.textContent = HC.store.loading ? "Syncing..." : HC.store.unlocked ? "Live Sheet Sync" : "Locked";
+        syncBadge.classList.toggle("live", HC.store.unlocked);
+      } else {
+        syncBadge.textContent = "Local Preview";
+        syncBadge.classList.remove("live");
+      }
+    }
+
+    const gate = document.getElementById("fp-passcode-gate");
+    const errEl = document.getElementById("fp-passcode-error");
+    const listEl = document.getElementById("fp-comments-list");
+    const needsUnlock = HC.isConfigured() && !HC.store.unlocked;
+    if (gate) gate.style.display = needsUnlock ? "block" : "none";
+    if (errEl) errEl.textContent = HC.store.authError || HC.store.syncError || "";
+    if (!listEl) return;
+
+    if (needsUnlock) {
+      listEl.innerHTML = "";
+      return;
+    }
+
+    let threads = HC.getThreads(null);
+    if (state.commentFilter === "sheet") {
+      threads = threads.filter((t) => t.target === state.sheet && !t.resolved);
+    } else if (state.commentFilter === "all") {
+      threads = threads.filter((t) => !t.resolved);
+    } else if (state.commentFilter === "resolved") {
+      threads = threads.filter((t) => t.resolved);
+    }
+
+    if (!threads.length) {
+      const msg = state.commentFilter === "resolved"
+        ? "No resolved notes yet."
+        : "No open notes here yet. Click <strong>📍 Drop Pin</strong> (or press <code>C</code>) and click anywhere on the plan.";
+      listEl.innerHTML = `<div class="fp-empty-notes">${msg}</div>`;
+      return;
+    }
+
+    listEl.innerHTML = threads
+      .map((t) => {
+        const meta = SHEET_META[t.target];
+        const sheetTag = meta ? meta.code : t.target;
+        const replyLabel = t.replies.length ? `${t.replies.length} ${t.replies.length === 1 ? "reply" : "replies"}` : "Click to locate";
+        return `
+          <div class="fp-note-card${t.resolved ? " resolved" : ""}${t.id === state.activeCommentId ? " active" : ""}" data-fp-note-id="${HC.escapeHtml(t.id)}">
+            <div class="fp-note-head">
+              <div class="fp-note-meta">
+                <span class="fp-pin-num">${t.pinNumber}</span>
+                <span class="fp-note-sheet">${HC.escapeHtml(sheetTag)}</span>
+                <span class="fp-note-author">${HC.escapeHtml(t.author)}</span>
+              </div>
+              <span class="fp-note-time">${HC.escapeHtml(HC.formatTime(t.created_at))}</span>
+            </div>
+            <div class="fp-note-body">${HC.escapeHtml(t.body)}</div>
+            <div class="fp-note-foot">
+              <span>${replyLabel}</span>
+              <span>${t.resolved ? "✓ Resolved" : "Open"}</span>
+            </div>
+          </div>`;
+      })
+      .join("");
+
+    listEl.querySelectorAll("[data-fp-note-id]").forEach((card) => {
+      card.addEventListener("click", () => {
+        const id = card.dataset.fpNoteId;
+        const t = HC.getThreads(null).find((x) => x.id === id);
+        if (t) focusCommentPin(t);
+      });
+    });
+  }
+
+  function bindCommentsUI() {
+    document.getElementById("btn-comments")?.addEventListener("click", () => setCommentMode(!state.commentMode));
+    document.getElementById("btn-exit-comment")?.addEventListener("click", () => setCommentMode(false));
+    document.getElementById("btn-sidebar-drop-pin")?.addEventListener("click", () => setCommentMode(true));
+    document.getElementById("fp-popover-close")?.addEventListener("click", closeCommentPopover);
+
+    document.querySelectorAll("[data-fp-author]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        window.HouseComments?.setAuthor(btn.dataset.fpAuthor);
+        const inp = document.getElementById("fp-author-custom");
+        if (inp) inp.value = "";
+        syncFloorplanAuthorUI();
+      });
+    });
+    document.getElementById("fp-author-custom")?.addEventListener("change", (e) => {
+      const v = e.target.value.trim();
+      if (v) {
+        window.HouseComments?.setAuthor(v);
+        syncFloorplanAuthorUI();
+      }
+    });
+
+    document.querySelectorAll("[data-fp-filter]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.commentFilter = btn.dataset.fpFilter;
+        document.querySelectorAll("[data-fp-filter]").forEach((b) => b.classList.toggle("active", b === btn));
+        renderCommentsSidebar();
+      });
+    });
+
+    document.getElementById("chk-show-pins")?.addEventListener("change", (e) => {
+      state.showComments = e.target.checked;
+      renderCommentsOverlay();
+    });
+
+    const unlockPass = async () => {
+      const inp = document.getElementById("fp-passcode-input");
+      const val = inp ? inp.value.trim() : "";
+      if (!val || !window.HouseComments) return;
+      window.HouseComments.setPasscode(val);
+      await window.HouseComments.load();
+    };
+    document.getElementById("fp-passcode-submit")?.addEventListener("click", unlockPass);
+    document.getElementById("fp-passcode-input")?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") unlockPass();
+    });
+
+    if (window.HouseComments) {
+      window.HouseComments.subscribe(() => {
+        renderCommentsOverlay();
+        renderCommentsSidebar();
+      });
+      window.HouseComments.load();
+    }
   }
 
   // ========================================================================
@@ -3675,6 +4130,11 @@ ${extraWins}
   buildRoomDirectory();
   buildScheduleTable();
   bindUI();
+  const bootParams = new URLSearchParams(window.location.search);
+  const initSheet = bootParams.get("sheet");
+  if (initSheet && SHEET_META[initSheet]) {
+    state.sheet = initSheet;
+  }
   syncLayers();
-  fitBox(SHEET_META.first.box, false);
+  fitBox(SHEET_META[state.sheet].box, false);
 })();
