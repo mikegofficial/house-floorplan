@@ -78,16 +78,35 @@
 
   async function load() {
     store.syncError = "";
+    const pass = getPasscode();
+
     if (!isConfigured()) {
+      if (store.requirePasscode) {
+        if (!pass) {
+          store.unlocked = false;
+          store.loaded = true;
+          store.loading = false;
+          notify();
+          return { ok: false, error: "passcode_required" };
+        }
+        if (pass !== "jellybones") {
+          store.unlocked = false;
+          store.authError = "Incorrect passcode. Please try again.";
+          store.loaded = true;
+          store.loading = false;
+          notify();
+          return { ok: false, error: "unauthorized" };
+        }
+      }
       store.comments = readLocal();
       store.unlocked = true;
+      store.authError = "";
       store.loaded = true;
       store.loading = false;
       notify();
       return { ok: true, local: true };
     }
 
-    const pass = getPasscode();
     if (store.requirePasscode && !pass) {
       store.unlocked = false;
       store.loaded = true;

@@ -3707,6 +3707,12 @@ ${extraWins}
   }
 
   function setCommentMode(on) {
+    const HC = window.HouseComments;
+    if (on && HC && HC.store.requirePasscode && !HC.store.unlocked) {
+      openSidebarPanel("comments");
+      document.getElementById("fp-passcode-input")?.focus();
+      return;
+    }
     state.commentMode = Boolean(on);
     if (state.commentMode && state.measuring) setMeasuring(false);
     viewport.classList.toggle("comment-mode", state.commentMode);
@@ -3715,9 +3721,6 @@ ${extraWins}
     if (!state.commentMode) {
       state.draftCommentPt = null;
       renderCommentsOverlay();
-    } else if (window.HouseComments && window.HouseComments.isConfigured() && !window.HouseComments.store.unlocked) {
-      // Open Notes tab so user can enter passcode
-      openSidebarPanel("comments");
     }
   }
 
@@ -3994,10 +3997,14 @@ ${extraWins}
     });
 
     const syncBadge = document.getElementById("fp-sync-badge");
+    const needsUnlock = HC.store.requirePasscode && !HC.store.unlocked;
     if (syncBadge) {
-      if (HC.isConfigured()) {
-        syncBadge.textContent = HC.store.loading ? "Syncing..." : HC.store.unlocked ? "Live Sheet Sync" : "Locked";
-        syncBadge.classList.toggle("live", HC.store.unlocked);
+      if (needsUnlock) {
+        syncBadge.textContent = "🔒 Locked";
+        syncBadge.classList.remove("live");
+      } else if (HC.isConfigured()) {
+        syncBadge.textContent = HC.store.loading ? "Syncing..." : "Live Sheet Sync";
+        syncBadge.classList.add("live");
       } else {
         syncBadge.textContent = "Local Preview";
         syncBadge.classList.remove("live");
@@ -4007,7 +4014,6 @@ ${extraWins}
     const gate = document.getElementById("fp-passcode-gate");
     const errEl = document.getElementById("fp-passcode-error");
     const listEl = document.getElementById("fp-comments-list");
-    const needsUnlock = HC.isConfigured() && !HC.store.unlocked;
     if (gate) gate.style.display = needsUnlock ? "block" : "none";
     if (errEl) errEl.textContent = HC.store.authError || HC.store.syncError || "";
     if (!listEl) return;
